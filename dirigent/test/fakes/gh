@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+// Låtsas-gh för tester. Världen (issues och PR:er) ligger i filen $FAKE_GH_VARLD.
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const fil = process.env.FAKE_GH_VARLD;
+const varld = JSON.parse(readFileSync(fil, 'utf8'));
+const args = process.argv.slice(2);
+const flagga = (namn) => { const i = args.indexOf(namn); return i >= 0 ? args[i + 1] : undefined; };
+const allaFlaggor = (namn) => args.flatMap((a, i) => (a === namn ? [args[i + 1]] : []));
+const stdin = () => { try { return readFileSync(0, 'utf8'); } catch { return ''; } };
+const spara = () => writeFileSync(fil, JSON.stringify(varld, null, 2));
+const [grupp, kommando] = args;
+const repo = flagga('--repo');
+const hitta = () => varld.issues.find((x) => x.repo === repo && x.number === Number(args[2]));
+
+if (grupp === 'issue' && kommando === 'list') {
+  const etikett = flagga('--label');
+  const ut = varld.issues
+    .filter((i) => i.repo === repo && i.state === 'open' && i.labels.includes(etikett))
+    .map((i) => ({
+      number: i.number, title: i.title, body: i.body, author: { login: i.author },
+      labels: i.labels.map((name) => ({ name })), createdAt: i.createdAt,
+    }));
+  process.stdout.write(JSON.stringify(ut));
+} else if (grupp === 'issue' && kommando === 'edit') {
+  const i = hitta();
+  for (const l of allaFlaggor('--add-label')) if (!i.labels.includes(l)) i.labels.push(l);
+  i.labels = i.labels.filter((l) => !allaFlaggor('--remove-label').includes(l));
+  spara();
+} else if (grupp === 'issue' && kommando === 'comment') {
+  hitta().comments.push(stdin());
+  spara();
+} else if (grupp === 'issue' && kommando === 'create') {
+  const number = Math.max(0, ...varld.issues.filter((x) => x.repo === repo).map((x) => x.number)) + 1;
+  varld.issues.push({
+    repo, number, title: flagga('--title'), body: stdin(), author: 'Ali-Hareth',
+    labels: allaFlaggor('--label'), createdAt: new Date().toISOString(), state: 'open', comments: [],
+  });
+  spara();
+  process.stdout.write(`https://github.com/${repo}/issues/${number}\n`);
+} else if (grupp === 'issue' && kommando === 'close') {
+  hitta().state = 'closed';
+  spara();
+} else if (grupp === 'pr' && kommando === 'create') {
+  const number = varld.prs.length + 1;
+  varld.prs.push({
+    repo, number, head: flagga('--head'), base: flagga('--base'), title: flagga('--title'),
+    body: stdin(), draft: args.includes('--draft'),
+  });
+  spara();
+  process.stdout.write(`https://github.com/${repo}/pull/${number}\n`);
+} else if (grupp === 'pr' && kommando === 'list') {
+  process.stdout.write(JSON.stringify(varld.prs.filter((p) => p.repo === repo).map((p) => ({
+    number: p.number, title: p.title, url: `https://github.com/${repo}/pull/${p.number}`,
+    headRefName: p.head, isDraft: p.draft,
+  }))));
+} else {
+  process.stderr.write(`fake-gh: okänt kommando ${args.join(' ')}\n`);
+  process.exit(2);
+}

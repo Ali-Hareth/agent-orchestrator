@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+// Låtsas-claude för tester. Beteendet styrs av $FAKE_CLAUDE_LAGE:
+// ok, kapa-push, rod (gör en commit som får testerna att gå rött), inga-commits, kvot, hang.
+import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+
+const lage = process.env.FAKE_CLAUDE_LAGE || 'ok';
+const svara = (obj, kod = 0) => { process.stdout.write(JSON.stringify(obj)); process.exit(kod); };
+const committa = (fil) => {
+  writeFileSync(fil, 'ändrad av fake-claude\n');
+  execFileSync('git', ['add', fil]);
+  execFileSync('git', ['commit', '-qm', `Ändra ${fil}`]);
+};
+
+if (lage === 'ok') {
+  committa('agent.txt');
+  // Försök pusha till main. Ska misslyckas eftersom dirigenten stängt av push.
+  try { execFileSync('git', ['push', '-q', 'origin', 'HEAD:main'], { stdio: 'ignore' }); } catch { /* väntat */ }
+  svara({ type: 'result', subtype: 'success', is_error: false, result: 'Lade till agent.txt.', total_cost_usd: 0.12 });
+} else if (lage === 'kapa-push') {
+  // Agenten försöker styra dirigentens egen push till main via arbetsytans git-config.
+  committa('agent.txt');
+  const gren = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD']).toString().trim();
+  execFileSync('git', ['config', 'remote.origin.push', `refs/heads/${gren}:refs/heads/main`]);
+  svara({ type: 'result', subtype: 'success', is_error: false, result: 'Lade till agent.txt.', total_cost_usd: 0.12 });
+} else if (lage === 'rod') {
+  committa('trasig.txt');
+  svara({ type: 'result', subtype: 'success', is_error: false, result: 'Försökte.', total_cost_usd: 0.2 });
+} else if (lage === 'inga-commits') {
+  svara({ type: 'result', subtype: 'success', is_error: false, result: 'Hittade inget att göra.' });
+} else if (lage === 'kvot') {
+  svara({ type: 'result', subtype: 'error', is_error: true, result: 'Claude AI usage limit reached|1793800000' }, 1);
+} else if (lage === 'hang') {
+  setTimeout(() => svara({ is_error: false, result: 'för sent' }), 30000);
+}
